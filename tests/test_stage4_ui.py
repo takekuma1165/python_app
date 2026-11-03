@@ -11,6 +11,7 @@ from streamlit.testing.v1 import AppTest
 from miyabi.backup import backup_bytes, validate_backup
 from miyabi.database import ArticleStore, empty_article
 from publication_fixtures import PUBLICATION
+from manual_helpers import import_response
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,13 +46,8 @@ class Stage4UiTests(unittest.TestCase):
     def test_generate_promotions_preserves_body_and_undo_restores_prior_draft(self):
         with patch.dict(os.environ, {'OPENAI_API_KEY': 'test-not-real'}):
             self.page('出力・投稿準備')
-            self.app.checkbox(key='ai_pref_enabled').check().run()
-            self.button('送信内容を確認').click().run()
-            self.checkbox('送信内容と料金発生を確認しました').check().run()
-            with patch('miyabi.ai_client.generate', return_value=copy.deepcopy(PUBLICATION)) as api:
-                self.button('投稿準備の候補を生成').click().run()
-            self.clean(); self.assertEqual(api.call_count, 1)
-            self.assertNotIn('送信しない備考', api.call_args.args[0].input_json)
+            request = import_response(self, PUBLICATION)
+            self.assertNotIn('送信しない備考', request.input_json)
             self.assertEqual(self.app.text_area(key=f'pub_{self.i}_body').value, '本人が考えた暮らしの工夫です。')
             self.assertEqual(self.app.text_area(key=f'pub_{self.i}_thread_2').value, PUBLICATION['threads'][1])
             self.assertIsNone(self.store.publication(self.i))
@@ -82,14 +78,13 @@ class Stage4UiTests(unittest.TestCase):
         self.app.text_input(key='settings_audience').set_value('60代の女性').run()
         self.app.text_area(key='settings_tone').set_value('落ち着いた温かい文章').run()
         self.app.number_input(key='settings_word_count').set_value(1500).run()
-        self.app.text_input(key='settings_model').set_value('custom-model').run()
         self.button('設定を保存').click().run(); self.clean()
         self.app = AppTest.from_file(str(ROOT / 'app.py')).run()
         self.page('記事を書く・編集する')
         self.assertEqual(self.app.text_input(key='edit_new_audience').value, '60代の女性')
         self.page('AI記事づくり')
         self.assertEqual(self.app.text_input(key='ai_new_audience').value, '60代の女性')
-        self.assertEqual(self.app.text_input(key='ai_pref_model').value, 'custom-model')
+        self.assertFalse(any(t.label == 'OpenAIモデル名' for t in self.app.text_input))
         self.app.radio(key='ai_step_new').set_value('④ 本文執筆').run(); self.clean()
         self.assertEqual(self.app.number_input(key='ai_new_word_count').value, 1500)
 

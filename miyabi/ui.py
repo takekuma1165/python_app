@@ -6,7 +6,7 @@ import streamlit as st
 
 from miyabi.database import ArticleStore, FIELDS, GENRES, STATUSES, empty_article
 from miyabi.export import article_markdown, article_text, download_name
-from miyabi.ai_client import api_key_configured, default_model
+from miyabi.ai_client import default_model
 from miyabi.publication_ui import render_publication
 from miyabi.settings_ui import SETTINGS_PAGE, render_settings
 from miyabi.dashboard import summarize, recommend
@@ -228,11 +228,11 @@ def render_export(store):
 
 def render_about(store):
     st.header("このアプリについて")
-    st.write("みやび AIライティングスタジオ · 第4段階")
+    st.write("みやび AIライティングスタジオ · API不要版")
     st.write("記事の作成・編集・保存・検索・複製・削除と、Markdown／テキスト出力を利用できます。")
     st.caption(f"データ保存先：{store.path}")
-    st.write("APIキー：" + ("設定あり（値は表示しません）" if api_key_configured() else "未設定。記事の手動編集・保存は利用できます。"))
-    st.info("「AI記事づくり」でテーマ・タイトル・構成・本文の生成を利用できます。APIキー設定と送信内容・料金の確認後にのみOpenAIへ送信します。生成しなければAPI料金は発生しません。")
+    st.write("API不要版です。APIキーの設定は不要で、アプリからのAPI通信は行いません。")
+    st.info("「AI記事づくり」でChatGPTに貼り付ける依頼文を作り、回答を取り込めます。ChatGPTでの操作はご自身で行います。")
     st.write("文体変換・1件ずつ採用できるAI校正・重複チェックも利用できます。投稿準備・Threads告知・詳細ダッシュボード・設定・バックアップを利用できます。")
     st.write("「設定・バックアップ」で保存済みの記事・投稿準備・設定をまとめて退避・復元できます。")
     st.write("保存済みデータの手動退避方法：アプリを停止した後、保存先フォルダー内の miyabi.sqlite3 を別の安全な場所へコピーしてください。復元時もアプリを停止し、現在のファイルを退避してから戻します。")
@@ -277,7 +277,7 @@ def render_app(store: ArticleStore):
                     st.session_state.editor_id = None if k == "new" else int(k)
                     st.session_state.page = PAGES[1]
                 st.button(f"下書きに戻る：{title}", key=f"resume_{key}", on_click=resume)
-        st.caption("第4段階 ｜ 執筆・文体・校正・重複確認")
+        st.caption("API不要版 ｜ コピー・貼り付けで執筆支援")
     st.title("みやび AIライティングスタジオ")
     st.caption("みやびのnote ｜ 経験と思いを、あなたらしい言葉で。")
     if "flash" in st.session_state:

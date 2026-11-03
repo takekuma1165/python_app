@@ -10,6 +10,7 @@ from streamlit.testing.v1 import AppTest
 from miyabi.ai_client import GenerationError
 from miyabi.database import ArticleStore, empty_article
 from review_fixtures import SOURCE, STYLE, PROOF, VALUES
+from manual_helpers import prepare, paste, import_response
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,16 +40,10 @@ class ReviewUiTests(unittest.TestCase):
         self.app.text_area(key=f'review_{target}_body').set_value(body).run(); self.clean()
 
     def preview(self):
-        self.button('送信内容を確認').click().run(); self.clean()
-        self.checkbox('送信内容と料金発生を確認しました').check().run()
+        return prepare(self)
 
     def generate(self, kind, data, action):
-        self.app.checkbox(key='ai_pref_enabled').check().run()
-        self.preview()
-        with patch('miyabi.ai_client.generate', return_value=copy.deepcopy(data)) as api:
-            self.button(action).click().run()
-        self.clean(); self.assertEqual(api.call_count, 1)
-        return api.call_args.args[0]
+        return import_response(self, data)
 
     def test_style_edit_adopt_undo_and_save_only_on_explicit_save(self):
         self.input_body()
@@ -87,9 +82,9 @@ class ReviewUiTests(unittest.TestCase):
     def test_stale_results_model_change_and_undo_never_overwrite_manual_edit(self):
         self.input_body()
         self.generate('style', STYLE, 'みやび文体に変換')
-        self.app.text_input(key='ai_pref_model').set_value('another-model').run()
+        self.app.selectbox(key='review_new_style_mode').set_value('共感を重視').run()
         self.assertTrue(self.button('修正を採用').disabled)
-        self.app.text_input(key='ai_pref_model').set_value('gpt-4.1-mini').run()
+        self.app.selectbox(key='review_new_style_mode').set_value('やさしく温かい').run()
         self.button('修正を採用').click().run()
         self.input_body('手で追加した文章')
         self.assertTrue(self.button('修正を採用').disabled)
@@ -134,7 +129,7 @@ class ReviewUiTests(unittest.TestCase):
         self.assertNotIn(str(unpicked) + '"', request.input_json)
         self.preview()
         self.app.text_area(key=f'review_new_reference_{picked}').set_value('抜粋を変更しました。').run()
-        self.assertFalse(any(b.label == '選んだ記事とAI比較する' for b in self.app.button))
+        self.assertFalse(any(t.label == 'ChatGPTの回答を貼り付け' for t in self.app.text_area))
         self.assertTrue(any('以前の結果' in w.value for w in self.app.warning))
 
     def test_review_state_survives_pages_and_reload_is_explicit(self):
@@ -150,19 +145,15 @@ class ReviewUiTests(unittest.TestCase):
         self.button('編集内容を読み込み直す').click().run(); self.clean()
         self.assertEqual(self.app.text_area(key=f'review_{i}_body').value, SOURCE)
 
-    def test_failure_keeps_output_and_does_not_expose_remote_error(self):
+    def test_invalid_paste_keeps_output_and_can_be_corrected(self):
         self.input_body()
-        self.generate('style', STYLE, 'みやび文体に変換')
-        self.preview()
-        with patch('miyabi.ai_client.generate', side_effect=GenerationError('接続できませんでした')):
-            self.button('みやび文体に変換').click().run()
-        self.clean()
+        self.generate('style', STYLE, '')
+        prepare(self); paste(self, '{invalid JSON')
         self.assertEqual(self.app.text_area(key='review_new_style_candidate').value, STYLE['converted'])
         self.assertEqual(self.app.text_area(key='review_new_body').value, SOURCE)
         self.assertTrue(self.app.error)
-        self.app.run()
-        self.button('送信内容を確認').click().run()
-        self.assertFalse(self.checkbox('送信内容と料金発生を確認しました').value)
+        paste(self, STYLE)
+        self.assertFalse(self.app.error)
 
     def test_article_metadata_and_other_session_updates_are_protected(self):
         i = self.store.save(empty_article() | {'title': '元のタイトル', 'body': SOURCE, 'notes': '非公開メモ', 'status': '完成', 'hashtags': '#暮らし'})

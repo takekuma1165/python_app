@@ -1,19 +1,14 @@
-"""OpenAI Responses API boundary: explicit payloads, bounded calls, safe errors."""
+"""Local prompts and pasted-response validation. No API or network client."""
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 from dataclasses import dataclass
 from miyabi.review import STYLE_MODES, CHECK_CATEGORIES
 
-from openai import (
-    OpenAI, APIConnectionError, APIStatusError, APITimeoutError,
-    AuthenticationError, BadRequestError, PermissionDeniedError, RateLimitError,
-)
+DEFAULT_MODEL = "chatgpt-manual"
 
-DEFAULT_MODEL = "gpt-4.1-mini"
 MODES = (
     "A. 記事全文を作成", "B. 導入文だけ作成", "C. 指定したH2・H3の本文を作成",
     "D. まとめだけ作成", "E. 既存文章の続きを作成", "F. 箇条書きのメモを文章にする",
@@ -38,11 +33,11 @@ class GenerationError(ValueError):
 
 
 def api_key_configured() -> bool:
-    return bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    return False  # Legacy configuration cannot enable an API in this edition.
 
 
 def default_model() -> str:
-    return os.environ.get("OPENAI_MODEL", "").strip() or DEFAULT_MODEL
+    return DEFAULT_MODEL
 
 
 def object_schema(properties: dict) -> dict:
@@ -131,7 +126,7 @@ def prepare_request(kind: str, values: dict, model: str) -> GenerationRequest:
         raise GenerationError("生成の種類を選び直してください。")
     model = model.strip()
     if not model or len(model) > 120 or any(c.isspace() for c in model):
-        raise GenerationError("利用するモデル名を正しく入力してください。")
+        raise GenerationError("依頼文の設定を読み込み直してください。")
     common = ("genre", "audience", "problem", "message", "purpose", "keyword", "tone")
     allowed = {
         "publication": ("title", "body", "genre", "audience", "tone"),
@@ -192,7 +187,7 @@ def prepare_request(kind: str, values: dict, model: str) -> GenerationRequest:
             data.pop("section")
     raw = json.dumps({"task": TASKS[kind], "material": data}, ensure_ascii=False, indent=2)
     if len(raw) > 40000:
-        raise GenerationError("送信する文章が長すぎます。合計40,000文字以内に短くしてください。")
+        raise GenerationError("依頼文に含める文章が長すぎます。合計40,000文字以内に短くしてください。")
     tokens = min(16000, max(5000, values.get("word_count", 2000) * 3)) if kind in ("outline", "body") else 6500
     if review_kind:
         tokens = 16000 if kind == "style" else 10000
@@ -200,7 +195,7 @@ def prepare_request(kind: str, values: dict, model: str) -> GenerationRequest:
 
 
 def validate_result(data, schema: dict):
-    """Validate even when the transport/server returns malformed structured output."""
+    """Validate pasted content before it can change the local workspace."""
     kind = schema["type"]
     if kind == "object":
         if not isinstance(data, dict) or set(data) != set(schema["properties"]):
@@ -225,47 +220,56 @@ def validate_result(data, schema: dict):
         raise GenerationError("AIの回答に空欄または不正な項目があります。再生成してください。")
 
 
-def generate(request: GenerationRequest) -> dict:
-    if not api_key_configured():
-        raise GenerationError("APIキーが未設定です。.env に OPENAI_API_KEY を設定してアプリを再起動してください。編集・保存はそのまま使えます。")
+
+def manual_prompt(request: GenerationRequest) -> str:
+    return (
+        "以下の依頼に日本語で回答してください。プログラムへ貼り戻すため、指定形式のJSONオブジェクトを1つだけ返してください。"
+        "説明文はJSONの前後に付けず、改行はJSON文字列の中では適切にエスケープしてください。\n\n"
+        + SYSTEM_PROMPT + "\n\n【依頼と素材】\n" + request.input_json
+        + "\n\n【回答のJSON Schema（この形に従ってください）】\n"
+        + json.dumps(SCHEMAS[request.kind], ensure_ascii=False, indent=2)
+        + "\n\n事実や本人の体験を創作せず、外部情報は未検証としてください。"
+    )
+
+
+def parse_response(request: GenerationRequest, text: str) -> dict:
+    if not isinstance(text, str) or not text.strip():
+        raise GenerationError("ChatGPTの回答を貼り付けてください。")
+    text = text.strip()
+    if len(text) > 100000:
+        raise GenerationError("回答は10万文字以内で貼り付けてください。")
+    fenced = re.fullmatch(r"```(?:json|markdown|md|text)?\s*\n(.*?)\n```", text, re.DOTALL | re.IGNORECASE)
+    if fenced:
+        text = fenced.group(1).strip()
     try:
-        # Fixed official endpoint; no user-supplied base URL or implicit retries.
-        with OpenAI(api_key=os.environ["OPENAI_API_KEY"], base_url="https://api.openai.com/v1",
-                    timeout=60.0, max_retries=0) as client:
-            response = client.responses.create(**request.payload())
-        if response.status != "completed":
-            raise GenerationError("AIが回答を完了できませんでした。文字数を減らすなどして再度お試しください。記事は変更していません。")
-        for output in response.output:
-            for content in getattr(output, "content", []):
-                if getattr(content, "type", "") == "refusal":
-                    raise GenerationError("この依頼にはAIが回答できませんでした。入力内容を見直してください。")
-        if not response.output_text or len(response.output_text) > 100000:
-            raise GenerationError("AIの回答を読み取れませんでした。入力を変更して再度お試しください。")
-        result = json.loads(response.output_text)
-        validate_result(result, SCHEMAS[request.kind])
-        if request.kind == "publication" and len(set(result["hashtags"])) != len(result["hashtags"]):
-            raise GenerationError("ハッシュタグが重複しているため、再度生成してください。")
-        if request.kind == "duplicate":
-            material = json.loads(request.input_json)["material"]
-            references = {r["article_id"]: r["excerpt"] for r in material["references"]}
-            for finding in result["findings"]:
-                past = references.get(finding["article_id"])
-                if past is None or finding["current_quote"] not in material["body"] or finding["past_quote"] not in past:
-                    raise GenerationError("AIの比較結果の引用が送信した文章と一致しません。以前の結果を残したまま、再度確認できます。")
-        return result
-    except AuthenticationError:
-        raise GenerationError("APIキーを確認できませんでした。.env の設定を確認し、アプリを再起動してください。") from None
-    except PermissionDeniedError:
-        raise GenerationError("このAPIまたはモデルを利用する権限がありません。OpenAIのプロジェクト設定を確認してください。") from None
-    except RateLimitError:
-        raise GenerationError("利用上限・残高不足、または混雑のため生成できません。OpenAIの利用状況を確認し、時間を置いて再度お試しください。") from None
-    except APITimeoutError:
-        raise GenerationError("応答が時間内に届きませんでした。処理済みで費用が発生している可能性があります。自動再送はしていません。") from None
-    except APIConnectionError:
-        raise GenerationError("OpenAIへ接続できませんでした。インターネット接続を確認してください。自動再送はしていません。") from None
-    except BadRequestError:
-        raise GenerationError("指定モデルまたは入力条件が対応していません。モデル名・文章量を確認してください。") from None
-    except APIStatusError:
-        raise GenerationError("OpenAI側でエラーが発生しました。モデル名とサービスの状況を確認し、時間を置いて再度お試しください。") from None
-    except (json.JSONDecodeError, TypeError, AttributeError):
-        raise GenerationError("AIの回答形式を読み取れませんでした。入力を保ったまま再生成できます。") from None
+        data = json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
+        # Long-form writing can be pasted directly as Markdown as well as JSON.
+        if text.startswith(("{", "[", "```")) or request.kind not in ("body", "style", "outline"):
+            raise GenerationError("回答の形式を読み取れません。ChatGPTに「依頼文のJSON形式だけで回答してください」と伝え、コード枠の中身をすべてコピーしてください。以前の結果は変更していません。") from None
+        if request.kind == "body":
+            data = {"body": text, "experience_questions": []}
+        elif request.kind == "style":
+            data = {"converted": text, "notes": ["文章として取り込みました。意味と事実はご本人が確認してください。"]}
+        else:
+            data = {"outline": text, "checks": [{"item": item, "assessment": "未確認（構成の文章のみ取り込みました）"}
+                                                for item in ("検索意図", "見出し重複", "親子関係", "論理展開", "脱線", "順序")]}
+    try:
+        validate_result(data, SCHEMAS[request.kind])
+    except RecursionError:
+        raise GenerationError("回答の構造が複雑すぎます。指定の形式で回答し直してください。") from None
+    if request.kind == "publication" and len(set(data["hashtags"])) != len(data["hashtags"]):
+        raise GenerationError("ハッシュタグが重複しています。ChatGPTに修正を依頼してください。")
+    if request.kind == "duplicate":
+        material = json.loads(request.input_json)["material"]
+        references = {r["article_id"]: r["excerpt"] for r in material["references"]}
+        for finding in data["findings"]:
+            past = references.get(finding["article_id"])
+            if past is None or finding["current_quote"] not in material["body"] or finding["past_quote"] not in past:
+                raise GenerationError("比較結果の引用が元の文章と一致しません。ChatGPTに原文をそのまま引用するよう依頼してください。")
+    return data
+
+
+def generate(request: GenerationRequest) -> dict:
+    """Legacy entry point fails closed, even if an old environment has a key."""
+    raise GenerationError("この版はAPIを利用しません。依頼文をChatGPTへ貼り付け、回答を取り込んでください。")

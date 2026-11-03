@@ -95,7 +95,7 @@ class UiTests(unittest.TestCase):
         self.assertIn('再起動確認', [h.value for h in fresh.markdown])
         for page in ('ホーム', '記事一覧', '出力・投稿準備', 'このアプリについて'):
             self.navigate(page)
-        self.assertTrue(any('未設定' in m.value for m in self.app.markdown))
+        self.assertTrue(any('API不要版' in m.value for m in self.app.markdown))
 
 
 if __name__ == '__main__':

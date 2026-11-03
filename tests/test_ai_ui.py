@@ -9,6 +9,7 @@ from streamlit.testing.v1 import AppTest
 from miyabi.database import ArticleStore, empty_article
 from miyabi.ai_client import GenerationError, MODES
 from ai_fixtures import RESULTS
+from manual_helpers import prepare, paste, import_response
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,19 +34,13 @@ class AiUiTests(unittest.TestCase):
         return next(c for c in self.app.checkbox if c.label == label)
 
     def configure(self):
-        self.app.checkbox(key='ai_pref_enabled').check().run()
         self.app.text_area(key='ai_new_problem').set_value('暮らしを整えたい').run()
 
     def preview_consent(self):
-        self.button('送信内容を確認').click().run(); self.clean()
-        self.checkbox('送信内容と料金発生を確認しました').check().run()
+        return prepare(self)
 
     def generate(self, kind, label):
-        self.preview_consent()
-        with patch('miyabi.ai_client.generate', return_value=copy.deepcopy(RESULTS[kind])) as api:
-            self.button(label).click().run()
-        self.clean(); self.assertEqual(api.call_count, 1)
-        return api.call_args.args[0]
+        return import_response(self, RESULTS[kind])
 
     def test_four_step_workflow_edits_facts_and_persists_adopted_article(self):
         self.configure()
@@ -76,47 +71,36 @@ class AiUiTests(unittest.TestCase):
         self.assertEqual(saved['body'], '本人が確認した体験の本文')
         self.assertIn('手で整えた構成', saved['outline'])
 
-    def test_no_api_key_no_request_and_manual_edit_still_available(self):
+    def test_without_key_copy_paste_and_manual_edit_both_work(self):
         self.configure()
-        with patch.dict(os.environ, {'OPENAI_API_KEY': ''}), patch('miyabi.ai_client.generate') as api:
-            self.preview_consent()
-            self.assertTrue(self.button('テーマ5案を生成').disabled)
-            api.assert_not_called()
+        with patch.dict(os.environ, {'OPENAI_API_KEY': ''}):
+            request = self.generate('themes', '')
+            self.assertEqual(request.kind, 'themes')
+            self.assertFalse(any(c.label == 'OpenAI APIを利用する（従量課金）' for c in self.app.checkbox))
             self.app.radio(key='page').set_value('記事を書く・編集する').run()
             self.app.text_input(key='edit_new_title').set_value('APIなしの記事')
             self.button('記事を保存').click().run(); self.clean()
         self.assertEqual(self.store.list()[0]['title'], 'APIなしの記事')
 
-    def test_changed_input_or_model_invalidates_consent_and_no_call_on_navigation(self):
+    def test_changed_material_invalidates_import_and_navigation_preserves_input(self):
         self.configure()
-        with patch('miyabi.ai_client.generate') as api:
-            self.preview_consent()
-            self.assertFalse(self.button('テーマ5案を生成').disabled)
-            self.app.text_area(key='ai_new_problem').set_value('別の悩み').run()
-            self.assertFalse(any(b.label == 'テーマ5案を生成' for b in self.app.button))
-            self.preview_consent()
-            self.app.text_input(key='ai_pref_model').set_value('another-model').run()
-            self.assertFalse(any(b.label == 'テーマ5案を生成' for b in self.app.button))
-            self.app.radio(key='page').set_value('ホーム').run()
-            self.app.radio(key='page').set_value('AI記事づくり').run(); self.clean()
-            self.assertEqual(self.app.text_area(key='ai_new_problem').value, '別の悩み')
-            api.assert_not_called()
+        prepare(self)
+        self.app.text_area(key='ai_new_problem').set_value('別の悩み').run()
+        self.assertFalse(any(t.label == 'ChatGPTの回答を貼り付け' for t in self.app.text_area))
+        self.app.radio(key='page').set_value('ホーム').run()
+        self.app.radio(key='page').set_value('AI記事づくり').run(); self.clean()
+        self.assertEqual(self.app.text_area(key='ai_new_problem').value, '別の悩み')
 
-    def test_failed_regeneration_keeps_previous_output_and_does_not_touch_database(self):
+    def test_invalid_pasted_response_keeps_previous_output_and_saved_article(self):
         i = self.store.save(empty_article() | {'title': '保存済み', 'body': '守る文章'})
         self.configure()
-        self.generate('themes', 'テーマ5案を生成')
-        self.preview_consent()
-        with patch('miyabi.ai_client.generate', side_effect=GenerationError('利用上限に達しました')):
-            self.button('テーマ5案を生成').click().run()
-        self.clean()
-        self.assertTrue(any('利用上限' in e.value for e in self.app.error))
+        self.generate('themes', '')
+        prepare(self); paste(self, '{invalid JSON')
+        self.assertTrue(self.app.error)
         self.assertEqual(len([b for b in self.app.button if b.label == 'この企画を選んでタイトルへ']), 5)
         self.assertEqual(self.store.get(i)['body'], '守る文章')
-        self.app.run()
-        self.assertFalse(any(b.label == 'テーマ5案を生成' for b in self.app.button))
-        self.button('送信内容を確認').click().run()
-        self.assertFalse(self.checkbox('送信内容と料金発生を確認しました').value)
+        paste(self, RESULTS['themes'])
+        self.assertFalse(self.app.exception)
 
     def test_existing_article_privacy_and_explicit_adoption_keep_metadata(self):
         i = self.store.save(empty_article() | {'title': '既存の記事', 'body': '既存本文', 'notes': '機密の備考',
@@ -124,12 +108,8 @@ class AiUiTests(unittest.TestCase):
         self.app.run()
         self.app.selectbox(key='ai_target').set_value(str(i)).run()
         self.app.radio(key=f'ai_step_{i}').set_value('④ 本文執筆').run()
-        self.app.checkbox(key='ai_pref_enabled').check().run()
         self.app.selectbox(key=f'ai_{i}_mode').set_value(MODES[4]).run()
-        self.preview_consent()
-        with patch('miyabi.ai_client.generate', return_value=copy.deepcopy(RESULTS['body'])) as api:
-            self.button('本文を生成').click().run()
-        request = api.call_args.args[0]
+        request = import_response(self, RESULTS['body'])
         self.assertIn('既存本文', request.input_json)
         self.assertNotIn('機密の備考', request.input_json)
         self.button('この結果を本文の末尾に追加').click().run()

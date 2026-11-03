@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 
 DEFAULT_SETTINGS = {
-    "model": "gpt-4.1-mini", "ai_enabled": False, "tone": "温かく親しみやすい、やさしいです・ます調",
+    "model": "chatgpt-manual", "ai_enabled": False, "tone": "温かく親しみやすい、やさしいです・ます調",
     "audience": "40代・50代・60代以上の女性", "word_count": 2000,
 }
 

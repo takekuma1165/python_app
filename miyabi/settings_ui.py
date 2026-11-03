@@ -24,13 +24,12 @@ def render_settings(store):
     for field in DEFAULT_SETTINGS:
         st.session_state.setdefault(f"settings_{field}", v[field])
     st.caption("設定はこのデータベースへ保存します。変更した標準値は新しく始めるAI企画・新規記事へ反映し、作業中の入力は書き換えません。")
-    st.text_input("標準AIモデル", key="settings_model", on_change=changed, args=("model",))
-    st.checkbox("標準でOpenAI APIの利用を有効にする", key="settings_ai_enabled", on_change=changed, args=("ai_enabled",))
     st.text_area("標準の文章トーン", key="settings_tone", on_change=changed, args=("tone",))
     st.text_input("標準の想定読者", key="settings_audience", on_change=changed, args=("audience",))
     st.number_input("標準文字数", min_value=200, max_value=6000, step=100, key="settings_word_count", on_change=changed, args=("word_count",))
     if st.button("設定を保存", type="primary"):
         try:
+            v.update(model="chatgpt-manual", ai_enabled=False)
             draft["version"] = store.save_settings(v, draft["version"])
         except (ValueError, sqlite3.Error, OSError) as exc:
             st.error(str(exc) if isinstance(exc, ValueError) else "設定を保存できませんでした。入力は残しています。")
@@ -44,11 +43,9 @@ def render_settings(store):
         for field in DEFAULT_SETTINGS:
             st.session_state.pop(f"settings_{field}", None)
         st.rerun()
-    st.subheader("AI生成時の注意事項")
-    st.write("APIキーは環境変数または .env だけで管理します。ここやバックアップには保存しません。キーの変更は configure_api_windows.bat で行い、アプリを再起動してください。")
-    st.caption("APIキー：" + ("設定あり（値は表示しません）" if ai_client.api_key_configured() else "未設定。手動編集・保存とローカル重複チェックは使えます。"))
-    st.write("ChatGPTの有料プランとは別のAPI料金が発生します。送信データと料金を確認してから実行してください。実体験や出典を創作させず、生成内容は未検証として本人が確認してください。健康・美容・お金の効果を断定しないようにしましょう。")
-    st.link_button("API料金を確認", "https://openai.com/api/pricing/")
+    st.subheader("ChatGPTを利用するときの注意事項")
+    st.write("この版はAPIキーの設定・API通信・API課金がありません。依頼文をコピーしてChatGPTへ貼り付け、回答をアプリへ貼り戻します。ChatGPTの利用条件や回数制限はご利用プランに従います。")
+    st.write("貼り付ける文章を確認し、不要な個人情報は除いてください。本人の体験・事実・出典は創作せず、未検証の情報を公開前に確認しましょう。")
     st.subheader("データ保存先")
     st.code(str(store.path), language=None)
     st.caption("保存先を変える場合は、現在の記事・投稿準備・設定を新しいフォルダーへコピーします。元のデータは残し、既存ファイルへの上書きは行いません。コピー後はアプリを停止して再起動してください。")

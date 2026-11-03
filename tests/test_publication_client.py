@@ -15,11 +15,11 @@ class PublicationClientTests(unittest.TestCase):
         self.assertNotIn('選ばない本文', request.input_json)
         validate_result(PUBLICATION, SCHEMAS['publication'])
 
-    def test_real_sdk_serializes_publication_and_rejects_duplicate_hashtags(self):
+    def test_pasted_publication_rejects_duplicate_hashtags(self):
         values = {'title': '小さな工夫', 'body': '毎日の工夫を振り返りました。', 'genre': '暮らしを整える', 'audience': '50代', 'tone': '温かく'}
-        self.assertEqual(sdk_helpers.ReviewClientTests().sdk_response('publication', PUBLICATION, values), PUBLICATION)
+        self.assertEqual(sdk_helpers.ReviewClientTests().pasted_response('publication', PUBLICATION, values), PUBLICATION)
         with self.assertRaisesRegex(GenerationError, '重複'):
-            sdk_helpers.ReviewClientTests().sdk_response('publication', PUBLICATION | {'hashtags': ['#同じ'] * 5}, values)
+            sdk_helpers.ReviewClientTests().pasted_response('publication', PUBLICATION | {'hashtags': ['#同じ'] * 5}, values)
 
     def test_promotional_counts_lengths_and_hash_format_are_validated(self):
         for change in ({'hashtags': ['#暮らし']}, {'threads': ['一つだけ']}, {'threads': ['あ' * 501] * 3},

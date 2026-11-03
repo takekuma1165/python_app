@@ -211,7 +211,7 @@ def render_review(store, kind):
 
     if kind == "duplicate":
         render_local(space, v, articles, target)
-        st.subheader("選んだ過去記事とAIで内容を比較（任意・従量課金）")
+        st.subheader("選んだ過去記事をChatGPTで比較（手動コピー）")
     prefs = render_ai_settings()
     if kind == "style":
         style_key = f"review_{target}_style_mode"
@@ -353,7 +353,7 @@ def render_references(space, articles, target):
         space["reference_ids"] = st.session_state[ref_key]
     selected = st.multiselect("AI比較する過去記事（最大5件）", list(candidates), key=ref_key, max_selections=5,
                               format_func=lambda key: f'{candidates[key]["title"]}（ID {key}）', on_change=selection_changed)
-    st.caption("選んだ記事の抜粋だけを送ります。最初は各記事の先頭3000文字を表示します。比較したい箇所へ編集してから送信内容を確認してください。全文を自動で送信することはありません。")
+    st.caption("選んだ記事の抜粋だけを依頼文に含めます。最初は各記事の先頭3000文字を表示します。比較したい箇所へ編集してから依頼文を作成してください。全文を自動で送信することはありません。")
     refs = []
     for key in selected:
         article = candidates[key]
@@ -362,7 +362,7 @@ def render_references(space, articles, target):
         st.session_state.setdefault(widget, ref["excerpt"])
         def changed(k=key, w=widget):
             space["references"][k]["excerpt"] = st.session_state[w]
-        st.text_area(f'{article["title"]}：送信する抜粋（3000文字以内）', key=widget, on_change=changed, height=160)
+        st.text_area(f'{article["title"]}：依頼文に含める抜粋（3000文字以内）', key=widget, on_change=changed, height=160)
         if ref["version"] != article["updated_at"]:
             st.warning("この抜粋を用意した後に元の記事が更新されました。必要なら最新の本文から読み直してください。")
         st.button("この抜粋を最新本文から読み直す", key=f"review_{target}_refresh_{key}", on_click=reset_reference, args=(target, article))

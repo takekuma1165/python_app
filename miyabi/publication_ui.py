@@ -130,8 +130,8 @@ def render_publication(store):
             space["dirty"] = False
             st.success("投稿準備を保存しました。記事本体は変更していません。")
     prefs = render_ai_settings()
-    st.subheader("AIで告知文・タグを作る（任意）")
-    st.caption("現在の最終タイトル・完成本文だけを素材に、タグ5〜8個、紹介文、Threads告知3案、画像用の短い言葉、締めを作ります。生成すると告知欄の候補を置き換えます。「前の投稿準備に戻す」で取り消せます。")
+    st.subheader("ChatGPT用の告知文・タグの依頼を作る")
+    st.caption("依頼文をChatGPTに貼り付けて回答を取り込むと、現在の最終タイトル・完成本文を素材に、タグ5〜8個、紹介文、Threads告知3案、画像用の短い言葉、締めを作ります。生成すると告知欄の候補を置き換えます。「前の投稿準備に戻す」で取り消せます。")
     request = None
     try:
         request = ai_client.prepare_request("publication", {"title": v["title"], "body": v["body"], "genre": article["genre"],
@@ -152,7 +152,7 @@ def render_publication(store):
         st.rerun()
     st.caption("AIの告知は外部情報未検証です。体験・効果・公開予定などが本文と一致するか確認してください。")
     if space.get("result") and (request is None or space["result"]["fingerprint"] != request.fingerprint):
-        st.warning("AI生成後にタイトル・本文・モデル等が変わっています。告知文が合っているか見直してください。")
+        st.warning("回答の取り込み後にタイトル・本文・条件が変わっています。告知文が合っているか見直してください。")
     st.subheader("完成記事をダウンロード・コピー")
     st.caption("いま表示している最終タイトル・本文・タグを出力します。備考や告知文は記事ファイルに含めません。")
     c1, c2 = st.columns(2)
